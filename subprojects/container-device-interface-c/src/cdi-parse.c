@@ -4,6 +4,19 @@
 #include <string.h>
 
 static bool
+has_suffix (const char *value,
+            const char *suffix)
+{
+  size_t value_len = strlen (value);
+  size_t suffix_len = strlen (suffix);
+
+  if (value_len < suffix_len)
+    return false;
+
+  return strcmp (value + value_len - suffix_len, suffix) == 0;
+}
+
+static bool
 has_allowed_key (const char *key,
                  const char * const *allowed)
 {
@@ -613,14 +626,23 @@ cdi_resolve_devices_from_file (const char        *path,
       return false;
     }
 
-  spec = json_load_file (path, 0, &json_error);
-  if (spec == NULL)
+  if (has_suffix (path, ".yaml") || has_suffix (path, ".yml"))
     {
-      cdi_set_error (error,
-                     "failed to parse CDI spec %s: %s",
-                     path,
-                     json_error.text[0] != '\0' ? json_error.text : "unknown JSON error");
-      return false;
+      spec = cdi_yaml_load_file (path, error);
+      if (spec == NULL)
+        return false;
+    }
+  else
+    {
+      spec = json_load_file (path, 0, &json_error);
+      if (spec == NULL)
+        {
+          cdi_set_error (error,
+                         "failed to parse CDI spec %s: %s",
+                         path,
+                         json_error.text[0] != '\0' ? json_error.text : "unknown JSON error");
+          return false;
+        }
     }
 
   if (!validate_spec (spec, error))

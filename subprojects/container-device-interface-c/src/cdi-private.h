@@ -3,6 +3,7 @@
 #include <cdi-config.h>
 #include <cdi/cdi.h>
 
+#include <jansson.h>
 #include <stdarg.h>
 #include <stdlib.h>
 
@@ -35,6 +36,8 @@ CDI_PRIVATE void cdi_set_error (CdiError **error,
                                 const char *format,
                                 ...)
   __attribute__((format (printf, 2, 3)));
+CDI_PRIVATE json_t *cdi_yaml_load_file (const char *path,
+                                        CdiError  **error);
 
 CDI_PRIVATE CdiResolvedEdits *cdi_resolved_edits_new (void);
 CDI_PRIVATE bool cdi_resolved_edits_add_env (CdiResolvedEdits *edits,

@@ -9,11 +9,14 @@ project(
 cdi_includes = include_directories('include')
 cdi_private_includes = include_directories('.')
 jansson_dep = dependency('jansson', required: true)
+yaml_dep = dependency('yaml-0.1', required: true)
+cdi_deps = [jansson_dep, yaml_dep]
 cdi_sources = [
   'src/cdi-edits.c',
   'src/cdi-error.c',
   'src/cdi-fqdn.c',
   'src/cdi-parse.c',
+  'src/cdi-yaml.c',
 ]
 cdi_config_h = configuration_data()
 cdi_config_h.set_quoted('CDI_VERSION_STRING', meson.project_version())
@@ -27,14 +30,14 @@ libcdi = library(
   'container-device-interface-c',
   cdi_sources,
   include_directories: [cdi_includes, cdi_private_includes],
-  dependencies: [jansson_dep],
+  dependencies: cdi_deps,
   install: not meson.is_subproject(),
 )
 
 cdi_dep = declare_dependency(
   include_directories: cdi_includes,
   link_with: libcdi,
-  dependencies: [jansson_dep],
+  dependencies: cdi_deps,
 )
 
 if not meson.is_subproject()
@@ -46,7 +49,7 @@ if not meson.is_subproject() and get_option('tests')
     'container-device-interface-c-testing',
     cdi_sources,
     include_directories: [cdi_includes, cdi_private_includes],
-    dependencies: [jansson_dep],
+    dependencies: cdi_deps,
     c_args: ['-DCDI_TESTING'],
     install: false,
   )
@@ -54,7 +57,7 @@ if not meson.is_subproject() and get_option('tests')
   cdi_testing_dep = declare_dependency(
     include_directories: cdi_includes,
     link_with: libcdi_testing,
-    dependencies: [jansson_dep],
+    dependencies: cdi_deps,
   )
 
   subdir('tests')
