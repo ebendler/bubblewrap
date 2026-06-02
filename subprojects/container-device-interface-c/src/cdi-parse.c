@@ -1,0 +1,705 @@
+#include "cdi-private.h"
+
+#include <jansson.h>
+#include <string.h>
+
+static bool
+has_allowed_key (const char *key,
+                 const char * const *allowed)
+{
+  size_t i;
+
+  for (i = 0; allowed[i] != NULL; i++)
+    {
+      if (strcmp (key, allowed[i]) == 0)
+        return true;
+    }
+
+  return false;
+}
+
+static bool
+validate_allowed_keys (json_t *object,
+                       const char *where,
+                       const char * const *allowed,
+                       CdiError **error)
+{
+  const char *key;
+  json_t *value;
+
+  json_object_foreach (object, key, value)
+    {
+      if (!has_allowed_key (key, allowed))
+        {
+          cdi_set_error (error, "unknown field in %s: %s", where, key);
+          return false;
+        }
+    }
+
+  return true;
+}
+
+static json_t *
+get_required_member (json_t *object,
+                     const char *key,
+                     const char *where,
+                     CdiError **error)
+{
+  json_t *value = json_object_get (object, key);
+
+  if (value == NULL)
+    cdi_set_error (error, "%s requires field %s", where, key);
+
+  return value;
+}
+
+static bool
+get_required_string (json_t *object,
+                     const char *key,
+                     const char *where,
+                     const char **out,
+                     CdiError **error)
+{
+  json_t *value = get_required_member (object, key, where, error);
+
+  if (value == NULL)
+    return false;
+
+  if (!json_is_string (value))
+    {
+      cdi_set_error (error, "%s field %s must be a string", where, key);
+      return false;
+    }
+
+  *out = json_string_value (value);
+  return true;
+}
+
+static bool
+get_required_non_empty_string (json_t *object,
+                               const char *key,
+                               const char *where,
+                               const char **out,
+                               CdiError **error)
+{
+  if (!get_required_string (object, key, where, out, error))
+    return false;
+
+  if ((*out)[0] == '\0')
+    {
+      cdi_set_error (error, "%s field %s must be non-empty", where, key);
+      return false;
+    }
+
+  return true;
+}
+
+static bool
+validate_env (json_t *env,
+              const char *where,
+              CdiError **error)
+{
+  size_t i;
+  json_t *value;
+
+  if (!json_is_array (env))
+    {
+      cdi_set_error (error, "%s env must be an array", where);
+      return false;
+    }
+
+  json_array_foreach (env, i, value)
+    {
+      const char *env_value;
+      const char *equals;
+
+      if (!json_is_string (value))
+        {
+          cdi_set_error (error, "%s env value %zu must be a string", where, i);
+          return false;
+        }
+
+      env_value = json_string_value (value);
+      equals = strchr (env_value, '=');
+      if (equals == NULL || equals == env_value)
+        {
+          cdi_set_error (error,
+                         "%s environment value %zu must contain a non-empty name and '='",
+                         where,
+                         i);
+          return false;
+        }
+    }
+
+  return true;
+}
+
+static bool
+validate_device_node (json_t *node,
+                      size_t index,
+                      const char *where,
+                      CdiError **error)
+{
+  static const char * const allowed[] = {
+    "path",
+    "hostPath",
+    NULL,
+  };
+  json_t *host_path;
+  const char *path;
+
+  if (!json_is_object (node))
+    {
+      cdi_set_error (error, "%s deviceNodes value %zu must be an object", where, index);
+      return false;
+    }
+
+  if (!validate_allowed_keys (node, "deviceNode", allowed, error))
+    return false;
+
+  if (!get_required_non_empty_string (node, "path", "deviceNode", &path, error))
+    return false;
+
+  host_path = json_object_get (node, "hostPath");
+  if (host_path != NULL && !json_is_null (host_path) && !json_is_string (host_path))
+    {
+      cdi_set_error (error, "deviceNode field hostPath must be a string or null");
+      return false;
+    }
+
+  return true;
+}
+
+static bool
+validate_device_nodes (json_t *nodes,
+                       const char *where,
+                       CdiError **error)
+{
+  size_t i;
+  json_t *node;
+
+  if (!json_is_array (nodes))
+    {
+      cdi_set_error (error, "%s deviceNodes must be an array", where);
+      return false;
+    }
+
+  json_array_foreach (nodes, i, node)
+    {
+      if (!validate_device_node (node, i, where, error))
+        return false;
+    }
+
+  return true;
+}
+
+static bool
+validate_mount_options (json_t *options,
+                        const char *where,
+                        CdiError **error)
+{
+  size_t i;
+  json_t *option;
+
+  if (!json_is_array (options))
+    {
+      cdi_set_error (error, "%s mount options must be an array", where);
+      return false;
+    }
+
+  json_array_foreach (options, i, option)
+    {
+      if (!json_is_string (option))
+        {
+          cdi_set_error (error, "%s mount option %zu must be a string", where, i);
+          return false;
+        }
+    }
+
+  return true;
+}
+
+static bool
+validate_mount (json_t *mount,
+                size_t index,
+                const char *where,
+                CdiError **error)
+{
+  static const char * const allowed[] = {
+    "hostPath",
+    "containerPath",
+    "options",
+    NULL,
+  };
+  const char *host_path;
+  const char *container_path;
+  json_t *options;
+
+  if (!json_is_object (mount))
+    {
+      cdi_set_error (error, "%s mounts value %zu must be an object", where, index);
+      return false;
+    }
+
+  if (!validate_allowed_keys (mount, "mount", allowed, error))
+    return false;
+
+  if (!get_required_non_empty_string (mount, "hostPath", "mount", &host_path, error) ||
+      !get_required_non_empty_string (mount, "containerPath", "mount", &container_path, error))
+    return false;
+
+  options = json_object_get (mount, "options");
+  if (options != NULL && !validate_mount_options (options, "mount", error))
+    return false;
+
+  return true;
+}
+
+static bool
+validate_mounts (json_t *mounts,
+                 const char *where,
+                 CdiError **error)
+{
+  size_t i;
+  json_t *mount;
+
+  if (!json_is_array (mounts))
+    {
+      cdi_set_error (error, "%s mounts must be an array", where);
+      return false;
+    }
+
+  json_array_foreach (mounts, i, mount)
+    {
+      if (!validate_mount (mount, i, where, error))
+        return false;
+    }
+
+  return true;
+}
+
+static bool
+validate_container_edits (json_t *edits,
+                          const char *where,
+                          CdiError **error)
+{
+  static const char * const allowed[] = {
+    "env",
+    "deviceNodes",
+    "mounts",
+    NULL,
+  };
+  json_t *env;
+  json_t *device_nodes;
+  json_t *mounts;
+
+  if (!json_is_object (edits))
+    {
+      cdi_set_error (error, "%s containerEdits must be an object", where);
+      return false;
+    }
+
+  if (!validate_allowed_keys (edits, "containerEdits", allowed, error))
+    return false;
+
+  env = json_object_get (edits, "env");
+  if (env != NULL && !validate_env (env, where, error))
+    return false;
+
+  device_nodes = json_object_get (edits, "deviceNodes");
+  if (device_nodes != NULL && !validate_device_nodes (device_nodes, where, error))
+    return false;
+
+  mounts = json_object_get (edits, "mounts");
+  if (mounts != NULL && !validate_mounts (mounts, where, error))
+    return false;
+
+  return true;
+}
+
+static bool
+validate_device (json_t *device,
+                 size_t index,
+                 CdiError **error)
+{
+  static const char * const allowed[] = {
+    "name",
+    "containerEdits",
+    NULL,
+  };
+  const char *name;
+  json_t *edits;
+
+  if (!json_is_object (device))
+    {
+      cdi_set_error (error, "devices value %zu must be an object", index);
+      return false;
+    }
+
+  if (!validate_allowed_keys (device, "device", allowed, error))
+    return false;
+
+  if (!get_required_non_empty_string (device, "name", "device", &name, error))
+    return false;
+
+  edits = get_required_member (device, "containerEdits", "device", error);
+  if (edits == NULL)
+    return false;
+
+  return validate_container_edits (edits, "device", error);
+}
+
+static bool
+validate_devices (json_t *devices,
+                  CdiError **error)
+{
+  size_t i;
+  json_t *device;
+
+  if (!json_is_array (devices))
+    {
+      cdi_set_error (error, "CDI spec devices must be an array");
+      return false;
+    }
+
+  json_array_foreach (devices, i, device)
+    {
+      size_t j;
+      json_t *other;
+      const char *name;
+
+      if (!validate_device (device, i, error))
+        return false;
+
+      name = json_string_value (json_object_get (device, "name"));
+      json_array_foreach (devices, j, other)
+        {
+          const char *other_name;
+
+          if (j <= i)
+            continue;
+
+          if (!json_is_object (other))
+            continue;
+
+          other_name = json_string_value (json_object_get (other, "name"));
+          if (other_name != NULL && strcmp (name, other_name) == 0)
+            {
+              cdi_set_error (error, "duplicate CDI device: %s", name);
+              return false;
+            }
+        }
+    }
+
+  return true;
+}
+
+static bool
+validate_spec (json_t *spec,
+               CdiError **error)
+{
+  static const char * const allowed[] = {
+    "cdiVersion",
+    "kind",
+    "containerEdits",
+    "devices",
+    NULL,
+  };
+  const char *cdi_version;
+  const char *kind;
+  json_t *container_edits;
+  json_t *devices;
+
+  if (!json_is_object (spec))
+    {
+      cdi_set_error (error, "CDI spec must be an object");
+      return false;
+    }
+
+  if (!validate_allowed_keys (spec, "CDI spec", allowed, error))
+    return false;
+
+  if (!get_required_string (spec, "cdiVersion", "CDI spec", &cdi_version, error) ||
+      !get_required_string (spec, "kind", "CDI spec", &kind, error))
+    return false;
+
+  container_edits = json_object_get (spec, "containerEdits");
+  if (container_edits != NULL &&
+      !validate_container_edits (container_edits, "CDI spec", error))
+    return false;
+
+  devices = get_required_member (spec, "devices", "CDI spec", error);
+  if (devices == NULL)
+    return false;
+
+  return validate_devices (devices, error);
+}
+
+static bool
+append_env (CdiResolvedEdits *resolved,
+            json_t *env,
+            CdiError **error)
+{
+  size_t i;
+  json_t *value;
+
+  if (env == NULL)
+    return true;
+
+  json_array_foreach (env, i, value)
+    {
+      if (!cdi_resolved_edits_add_env (resolved, json_string_value (value)))
+        {
+          cdi_set_error (error, "out of memory adding CDI environment edit");
+          return false;
+        }
+    }
+
+  return true;
+}
+
+static const char *
+optional_string_or_null (json_t *object,
+                         const char *key)
+{
+  json_t *value = json_object_get (object, key);
+
+  if (value == NULL || json_is_null (value))
+    return NULL;
+
+  return json_string_value (value);
+}
+
+static bool
+append_device_nodes (CdiResolvedEdits *resolved,
+                     json_t *nodes,
+                     CdiError **error)
+{
+  size_t i;
+  json_t *node;
+
+  if (nodes == NULL)
+    return true;
+
+  json_array_foreach (nodes, i, node)
+    {
+      if (!cdi_resolved_edits_add_device_node (
+            resolved,
+            json_string_value (json_object_get (node, "path")),
+            optional_string_or_null (node, "hostPath")))
+        {
+          cdi_set_error (error, "out of memory adding CDI device node edit");
+          return false;
+        }
+    }
+
+  return true;
+}
+
+static bool
+mount_options_readonly (json_t *options)
+{
+  size_t i;
+  json_t *option;
+
+  if (options == NULL)
+    return false;
+
+  json_array_foreach (options, i, option)
+    {
+      if (strcmp (json_string_value (option), "ro") == 0)
+        return true;
+    }
+
+  return false;
+}
+
+static bool
+append_mounts (CdiResolvedEdits *resolved,
+               json_t *mounts,
+               CdiError **error)
+{
+  size_t i;
+  json_t *mount;
+
+  if (mounts == NULL)
+    return true;
+
+  json_array_foreach (mounts, i, mount)
+    {
+      if (!cdi_resolved_edits_add_mount (
+            resolved,
+            json_string_value (json_object_get (mount, "hostPath")),
+            json_string_value (json_object_get (mount, "containerPath")),
+            mount_options_readonly (json_object_get (mount, "options"))))
+        {
+          cdi_set_error (error, "out of memory adding CDI mount edit");
+          return false;
+        }
+    }
+
+  return true;
+}
+
+static bool
+append_container_edits (CdiResolvedEdits *resolved,
+                        json_t *edits,
+                        CdiError **error)
+{
+  if (edits == NULL)
+    return true;
+
+  return append_env (resolved, json_object_get (edits, "env"), error) &&
+         append_device_nodes (resolved, json_object_get (edits, "deviceNodes"), error) &&
+         append_mounts (resolved, json_object_get (edits, "mounts"), error);
+}
+
+static json_t *
+find_device (json_t *devices,
+             const char *name)
+{
+  size_t i;
+  json_t *device;
+
+  json_array_foreach (devices, i, device)
+    {
+      json_t *device_name = json_object_get (device, "name");
+
+      if (strcmp (json_string_value (device_name), name) == 0)
+        return device;
+    }
+
+  return NULL;
+}
+
+bool
+cdi_resolve_devices_from_file (const char        *path,
+                               const char       **fqdns,
+                               size_t             n_fqdns,
+                               CdiResolvedEdits **out,
+                               CdiError         **error)
+{
+  json_error_t json_error = { 0 };
+  json_t *spec = NULL;
+  json_t *devices;
+  CdiResolvedEdits *resolved = NULL;
+  const char *kind;
+  size_t i;
+
+  if (error != NULL)
+    {
+      cdi_error_free (*error);
+      *error = NULL;
+    }
+
+  if (out == NULL)
+    {
+      cdi_set_error (error, "CDI resolver output parameter is NULL");
+      return false;
+    }
+
+  cdi_resolved_edits_free (*out);
+  *out = NULL;
+
+  if (path == NULL)
+    {
+      cdi_set_error (error, "CDI spec path is NULL");
+      return false;
+    }
+
+  if (fqdns == NULL && n_fqdns > 0)
+    {
+      cdi_set_error (error, "CDI device request list is NULL");
+      return false;
+    }
+
+  spec = json_load_file (path, 0, &json_error);
+  if (spec == NULL)
+    {
+      cdi_set_error (error,
+                     "failed to parse CDI spec %s: %s",
+                     path,
+                     json_error.text[0] != '\0' ? json_error.text : "unknown JSON error");
+      return false;
+    }
+
+  if (!validate_spec (spec, error))
+    goto fail;
+
+  resolved = cdi_resolved_edits_new ();
+  if (resolved == NULL)
+    {
+      cdi_set_error (error, "out of memory resolving CDI devices");
+      goto fail;
+    }
+
+  if (n_fqdns == 0)
+    {
+      *out = resolved;
+      json_decref (spec);
+      return true;
+    }
+
+  kind = json_string_value (json_object_get (spec, "kind"));
+  devices = json_object_get (spec, "devices");
+
+  if (!append_container_edits (resolved, json_object_get (spec, "containerEdits"), error))
+    goto fail;
+
+  for (i = 0; i < n_fqdns; i++)
+    {
+      CdiQualifiedName requested = { 0 };
+      json_t *device;
+
+      if (!cdi_parse_qualified_name (fqdns[i], &requested, error))
+        goto fail;
+
+      if (strcmp (requested.kind, kind) != 0)
+        {
+          cdi_set_error (error,
+                         "unresolvable CDI device %s: spec kind is %s",
+                         fqdns[i],
+                         kind);
+          cdi_qualified_name_clear (&requested);
+          goto fail;
+        }
+
+      device = find_device (devices, requested.name);
+      if (device == NULL)
+        {
+          cdi_set_error (error, "unresolvable CDI device %s: device not found", fqdns[i]);
+          cdi_qualified_name_clear (&requested);
+          goto fail;
+        }
+
+      if (!append_container_edits (resolved, json_object_get (device, "containerEdits"), error))
+        {
+          cdi_qualified_name_clear (&requested);
+          goto fail;
+        }
+
+      cdi_qualified_name_clear (&requested);
+    }
+
+  *out = resolved;
+  json_decref (spec);
+  return true;
+
+fail:
+  cdi_resolved_edits_free (resolved);
+  json_decref (spec);
+  *out = NULL;
+  return false;
+}
+
+#ifdef CDI_TESTING
+bool
+cdi_resolve_devices_from_file_for_tests (const char        *path,
+                                         const char       **fqdns,
+                                         size_t             n_fqdns,
+                                         CdiResolvedEdits **out,
+                                         CdiError         **error)
+{
+  return cdi_resolve_devices_from_file (path, fqdns, n_fqdns, out, error);
+}
+#endif

@@ -48,3 +48,13 @@ CDI_PRIVATE bool cdi_resolved_edits_add_mount (CdiResolvedEdits *edits,
                                                bool              readonly);
 CDI_PRIVATE void cdi_resolved_edits_add_unsupported (CdiResolvedEdits    *edits,
                                                      CdiUnsupportedMask   unsupported);
+/*
+ * Frees any existing *@out and clears any existing *@error at entry. On
+ * success, *@out is non-NULL and *@error is NULL. On failure, *@out is NULL and
+ * *@error contains the best available error unless the caller passed NULL.
+ */
+CDI_PRIVATE bool cdi_resolve_devices_from_file (const char        *path,
+                                                const char       **fqdns,
+                                                size_t             n_fqdns,
+                                                CdiResolvedEdits **out,
+                                                CdiError         **error);

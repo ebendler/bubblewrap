@@ -84,6 +84,11 @@ bool cdi_resolved_edits_add_mount_for_tests (CdiResolvedEdits *edits,
                                              bool              readonly);
 void cdi_resolved_edits_add_unsupported_for_tests (CdiResolvedEdits    *edits,
                                                    CdiUnsupportedMask   unsupported);
+bool cdi_resolve_devices_from_file_for_tests (const char        *path,
+                                              const char       **fqdns,
+                                              size_t             n_fqdns,
+                                              CdiResolvedEdits **out,
+                                              CdiError         **error);
 #endif
 
 #ifdef __cplusplus
