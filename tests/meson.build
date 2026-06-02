@@ -22,6 +22,10 @@ test_scripts = [
   'test-specifying-userns.sh',
 ]
 
+if have_cdi
+  test_scripts += ['test-cdi.sh']
+endif
+
 test_env = environment()
 test_env.set('BWRAP', bwrap.full_path())
 test_env.set('G_TEST_BUILDDIR', meson.current_build_dir() / '..')

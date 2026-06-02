@@ -1,0 +1,28 @@
+{
+  "cdiVersion": "1.1.0",
+  "kind": "nvidia.com/gpu",
+  "devices": [
+    {
+      "name": "unsupported",
+      "containerEdits": {
+        "env": ["SUPPORTED_EDIT=1"],
+        "hooks": [
+          {
+            "hookName": "prestart",
+            "path": "/bin/true"
+          }
+        ],
+        "additionalGids": [44],
+        "intelRdt": {
+          "closID": "sandbox"
+        },
+        "netDevices": [
+          {
+            "hostInterfaceName": "eth0",
+            "name": "eth0"
+          }
+        ]
+      }
+    }
+  ]
+}
