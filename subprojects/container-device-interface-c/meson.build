@@ -9,6 +9,7 @@ project(
 cdi_includes = include_directories('include')
 cdi_private_includes = include_directories('.')
 cdi_sources = [
+  'src/cdi-edits.c',
   'src/cdi-error.c',
   'src/cdi-fqdn.c',
 ]
@@ -37,5 +38,18 @@ if not meson.is_subproject()
 endif
 
 if not meson.is_subproject() and get_option('tests')
+  libcdi_testing = static_library(
+    'container-device-interface-c-testing',
+    cdi_sources,
+    include_directories: [cdi_includes, cdi_private_includes],
+    c_args: ['-DCDI_TESTING'],
+    install: false,
+  )
+
+  cdi_testing_dep = declare_dependency(
+    include_directories: cdi_includes,
+    link_with: libcdi_testing,
+  )
+
   subdir('tests')
 endif

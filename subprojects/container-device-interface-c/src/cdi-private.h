@@ -6,15 +6,45 @@
 #include <stdarg.h>
 #include <stdlib.h>
 
+#if defined(__GNUC__) || defined(__clang__)
+#define CDI_PRIVATE __attribute__((visibility ("hidden")))
+#else
+#define CDI_PRIVATE
+#endif
+
 struct CdiError
 {
   char *message;
 };
 
-char *cdi_strdup (const char *value);
-char *cdi_strndup (const char *value,
-                   size_t len);
-void cdi_set_error (CdiError **error,
-                    const char *format,
-                    ...)
+struct CdiResolvedEdits
+{
+  CdiEnv *env;
+  size_t n_env;
+  CdiDeviceNode *device_nodes;
+  size_t n_device_nodes;
+  CdiMount *mounts;
+  size_t n_mounts;
+  CdiUnsupportedMask unsupported;
+};
+
+CDI_PRIVATE char *cdi_strdup (const char *value);
+CDI_PRIVATE char *cdi_strndup (const char *value,
+                               size_t len);
+CDI_PRIVATE void cdi_set_error (CdiError **error,
+                                const char *format,
+                                ...)
   __attribute__((format (printf, 2, 3)));
+
+CDI_PRIVATE CdiResolvedEdits *cdi_resolved_edits_new (void);
+CDI_PRIVATE bool cdi_resolved_edits_add_env (CdiResolvedEdits *edits,
+                                             const char       *value);
+CDI_PRIVATE bool cdi_resolved_edits_add_device_node (CdiResolvedEdits *edits,
+                                                     const char       *path,
+                                                     const char       *host_path);
+CDI_PRIVATE bool cdi_resolved_edits_add_mount (CdiResolvedEdits *edits,
+                                               const char       *host_path,
+                                               const char       *container_path,
+                                               bool              readonly);
+CDI_PRIVATE void cdi_resolved_edits_add_unsupported (CdiResolvedEdits    *edits,
+                                                     CdiUnsupportedMask   unsupported);
