@@ -10,6 +10,7 @@ cdi_includes = include_directories('include')
 cdi_private_includes = include_directories('.')
 cdi_sources = [
   'src/cdi-error.c',
+  'src/cdi-fqdn.c',
 ]
 cdi_config_h = configuration_data()
 cdi_config_h.set_quoted('CDI_VERSION_STRING', meson.project_version())
