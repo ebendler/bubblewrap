@@ -87,6 +87,28 @@ if selinux_dep.found()
   endif
 endif
 
+cdi_opt = get_option('cdi')
+cdi_dep = disabler()
+
+if not cdi_opt.disabled()
+  cdi_dep = dependency('container-device-interface-c', required : false)
+  if not cdi_dep.found()
+    jansson_for_cdi = dependency('jansson', required : false)
+    yaml_for_cdi = dependency('yaml-0.1', required : false)
+    if jansson_for_cdi.found() and yaml_for_cdi.found()
+      cdi_subproject = subproject('container-device-interface-c', required : cdi_opt.enabled())
+      cdi_dep = cdi_subproject.get_variable('cdi_dep')
+    elif cdi_opt.enabled()
+      error('CDI support requires container-device-interface-c, or jansson and yaml-0.1 for the vendored fallback')
+    endif
+  endif
+endif
+
+have_cdi = cdi_dep.found()
+if have_cdi
+  cdata.set('HAVE_CDI', 1)
+endif
+
 configure_file(
   output : 'config.h',
   configuration : cdata,
@@ -104,6 +126,11 @@ else
   bwrapdir = get_option('bindir')
 endif
 
+bwrap_deps = [selinux_dep, libcap_dep]
+if have_cdi
+  bwrap_deps += cdi_dep
+endif
+
 bwrap = executable(
   get_option('program_prefix') + 'bwrap',
   [
@@ -116,7 +143,7 @@ bwrap = executable(
   install : true,
   install_dir : bwrapdir,
   install_rpath : get_option('install_rpath'),
-  dependencies : [selinux_dep, libcap_dep],
+  dependencies : bwrap_deps,
 )
 
 manpages_xsl = 'http://docbook.sourceforge.net/release/xsl/current/manpages/docbook.xsl'

@@ -316,6 +316,9 @@ usage (int ecode, FILE *out)
            "    --bind-try SRC DEST          Equal to --bind but ignores non-existent SRC\n"
            "    --dev-bind SRC DEST          Bind mount the host path SRC on DEST, allowing device access\n"
            "    --dev-bind-try SRC DEST      Equal to --dev-bind but ignores non-existent SRC\n"
+#ifdef HAVE_CDI
+           "    --cdi-device FQDN           Add a CDI device from /etc/cdi or /var/run/cdi\n"
+#endif
            "    --ro-bind SRC DEST           Bind mount the host path SRC readonly on DEST\n"
            "    --ro-bind-try SRC DEST       Equal to --ro-bind but ignores non-existent SRC\n"
            "    --bind-fd FD DEST            Bind open directory or path fd on DEST\n"
