@@ -1,0 +1,40 @@
+project(
+  'container-device-interface-c',
+  'c',
+  version: '0.1.0',
+  meson_version: '>=0.49.0',
+  default_options: ['warning_level=2'],
+)
+
+cdi_includes = include_directories('include')
+cdi_private_includes = include_directories('.')
+cdi_sources = [
+  'src/cdi-error.c',
+]
+cdi_config_h = configuration_data()
+cdi_config_h.set_quoted('CDI_VERSION_STRING', meson.project_version())
+
+configure_file(
+  output: 'cdi-config.h',
+  configuration: cdi_config_h,
+)
+
+libcdi = library(
+  'container-device-interface-c',
+  cdi_sources,
+  include_directories: [cdi_includes, cdi_private_includes],
+  install: not meson.is_subproject(),
+)
+
+cdi_dep = declare_dependency(
+  include_directories: cdi_includes,
+  link_with: libcdi,
+)
+
+if not meson.is_subproject()
+  install_headers('include/cdi/cdi.h', subdir: 'cdi')
+endif
+
+if not meson.is_subproject() and get_option('tests')
+  subdir('tests')
+endif
