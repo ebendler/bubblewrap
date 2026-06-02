@@ -38,6 +38,8 @@ CDI_PRIVATE void cdi_set_error (CdiError **error,
   __attribute__((format (printf, 2, 3)));
 CDI_PRIVATE json_t *cdi_yaml_load_file (const char *path,
                                         CdiError  **error);
+CDI_PRIVATE json_t *cdi_load_spec_from_file (const char *path,
+                                             CdiError  **error);
 
 CDI_PRIVATE CdiResolvedEdits *cdi_resolved_edits_new (void);
 CDI_PRIVATE bool cdi_resolved_edits_add_env (CdiResolvedEdits *edits,
@@ -51,6 +53,13 @@ CDI_PRIVATE bool cdi_resolved_edits_add_mount (CdiResolvedEdits *edits,
                                                bool              readonly);
 CDI_PRIVATE void cdi_resolved_edits_add_unsupported (CdiResolvedEdits    *edits,
                                                      CdiUnsupportedMask   unsupported);
+CDI_PRIVATE bool cdi_resolved_edits_append_spec (CdiResolvedEdits *resolved,
+                                                 json_t           *spec,
+                                                 CdiError        **error);
+CDI_PRIVATE bool cdi_resolved_edits_append_device (CdiResolvedEdits *resolved,
+                                                   json_t           *spec,
+                                                   const char       *fqdn,
+                                                   CdiError        **error);
 /*
  * Frees any existing *@out and clears any existing *@error at entry. On
  * success, *@out is non-NULL and *@error is NULL. On failure, *@out is NULL and

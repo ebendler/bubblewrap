@@ -20,12 +20,21 @@ test_parse = executable(
   c_args: ['-DCDI_TESTING'],
 )
 
+test_registry = executable(
+  'test-registry',
+  'test-registry.c',
+  dependencies: cdi_testing_dep,
+  c_args: ['-DCDI_TESTING'],
+)
+
 if meson.version().version_compare('>=0.50.0')
   test('cdi-fqdn', test_fqdn, protocol: 'tap')
   test('cdi-edits', test_edits, protocol: 'tap')
   test('cdi-parse', test_parse, args: [cdi_fixture_dir], protocol: 'tap')
+  test('cdi-registry', test_registry, args: [meson.current_source_dir()], protocol: 'tap')
 else
   test('cdi-fqdn', test_fqdn)
   test('cdi-edits', test_edits)
   test('cdi-parse', test_parse, args: [cdi_fixture_dir])
+  test('cdi-registry', test_registry, args: [meson.current_source_dir()])
 endif

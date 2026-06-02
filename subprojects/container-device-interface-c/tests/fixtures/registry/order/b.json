@@ -1,0 +1,19 @@
+{
+  "cdiVersion": "1.1.0",
+  "kind": "vendor.com/bb",
+  "containerEdits": {
+    "env": [
+      "SPEC_B=1"
+    ]
+  },
+  "devices": [
+    {
+      "name": "0",
+      "containerEdits": {
+        "env": [
+          "B0=1"
+        ]
+      }
+    }
+  ]
+}

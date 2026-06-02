@@ -1,0 +1,27 @@
+{
+  "cdiVersion": "1.1.0",
+  "kind": "vendor.com/aa",
+  "containerEdits": {
+    "env": [
+      "SPEC_A=1"
+    ]
+  },
+  "devices": [
+    {
+      "name": "0",
+      "containerEdits": {
+        "env": [
+          "A0=1"
+        ]
+      }
+    },
+    {
+      "name": "1",
+      "containerEdits": {
+        "env": [
+          "A1=1"
+        ]
+      }
+    }
+  ]
+}

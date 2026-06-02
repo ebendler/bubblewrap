@@ -1326,6 +1326,111 @@ find_device (json_t *devices,
   return NULL;
 }
 
+json_t *
+cdi_load_spec_from_file (const char *path,
+                         CdiError  **error)
+{
+  json_error_t json_error = { 0 };
+  json_t *spec;
+
+  if (path == NULL)
+    {
+      cdi_set_error (error, "CDI spec path is NULL");
+      return NULL;
+    }
+
+  if (has_suffix (path, ".yaml") || has_suffix (path, ".yml"))
+    {
+      spec = cdi_yaml_load_file (path, error);
+      if (spec == NULL)
+        return NULL;
+    }
+  else
+    {
+      spec = json_load_file (path, 0, &json_error);
+      if (spec == NULL)
+        {
+          cdi_set_error (error,
+                         "failed to parse CDI spec %s: %s",
+                         path,
+                         json_error.text[0] != '\0' ? json_error.text : "unknown JSON error");
+          return NULL;
+        }
+    }
+
+  if (!validate_spec (spec, error))
+    {
+      json_decref (spec);
+      return NULL;
+    }
+
+  return spec;
+}
+
+bool
+cdi_resolved_edits_append_spec (CdiResolvedEdits *resolved,
+                                json_t           *spec,
+                                CdiError        **error)
+{
+  if (resolved == NULL || spec == NULL)
+    {
+      cdi_set_error (error, "CDI resolved edits or spec is NULL");
+      return false;
+    }
+
+  return append_container_edits (resolved, json_object_get (spec, "containerEdits"), error);
+}
+
+bool
+cdi_resolved_edits_append_device (CdiResolvedEdits *resolved,
+                                  json_t           *spec,
+                                  const char       *fqdn,
+                                  CdiError        **error)
+{
+  CdiQualifiedName requested = { 0 };
+  json_t *devices;
+  json_t *device;
+  const char *kind;
+
+  if (resolved == NULL || spec == NULL)
+    {
+      cdi_set_error (error, "CDI resolved edits or spec is NULL");
+      return false;
+    }
+
+  if (!cdi_parse_qualified_name (fqdn, &requested, error))
+    return false;
+
+  kind = json_string_value (json_object_get (spec, "kind"));
+  if (strcmp (requested.kind, kind) != 0)
+    {
+      cdi_set_error (error,
+                     "unresolvable CDI device %s: spec kind is %s",
+                     fqdn,
+                     kind);
+      cdi_qualified_name_clear (&requested);
+      return false;
+    }
+
+  devices = json_object_get (spec, "devices");
+  device = find_device (devices, requested.name);
+  if (device == NULL)
+    {
+      cdi_set_error (error, "unresolvable CDI device %s: device not found", fqdn);
+      cdi_qualified_name_clear (&requested);
+      return false;
+    }
+
+  if (!append_container_edits (resolved, json_object_get (device, "containerEdits"), error))
+    {
+      cdi_qualified_name_clear (&requested);
+      return false;
+    }
+
+  cdi_qualified_name_clear (&requested);
+  return true;
+}
+
 bool
 cdi_resolve_devices_from_file (const char        *path,
                                const char       **fqdns,
@@ -1333,11 +1438,8 @@ cdi_resolve_devices_from_file (const char        *path,
                                CdiResolvedEdits **out,
                                CdiError         **error)
 {
-  json_error_t json_error = { 0 };
   json_t *spec = NULL;
-  json_t *devices;
   CdiResolvedEdits *resolved = NULL;
-  const char *kind;
   size_t i;
 
   if (error != NULL)
@@ -1355,39 +1457,15 @@ cdi_resolve_devices_from_file (const char        *path,
   cdi_resolved_edits_free (*out);
   *out = NULL;
 
-  if (path == NULL)
-    {
-      cdi_set_error (error, "CDI spec path is NULL");
-      return false;
-    }
-
   if (fqdns == NULL && n_fqdns > 0)
     {
       cdi_set_error (error, "CDI device request list is NULL");
       return false;
     }
 
-  if (has_suffix (path, ".yaml") || has_suffix (path, ".yml"))
-    {
-      spec = cdi_yaml_load_file (path, error);
-      if (spec == NULL)
-        return false;
-    }
-  else
-    {
-      spec = json_load_file (path, 0, &json_error);
-      if (spec == NULL)
-        {
-          cdi_set_error (error,
-                         "failed to parse CDI spec %s: %s",
-                         path,
-                         json_error.text[0] != '\0' ? json_error.text : "unknown JSON error");
-          return false;
-        }
-    }
-
-  if (!validate_spec (spec, error))
-    goto fail;
+  spec = cdi_load_spec_from_file (path, error);
+  if (spec == NULL)
+    return false;
 
   resolved = cdi_resolved_edits_new ();
   if (resolved == NULL)
@@ -1403,45 +1481,13 @@ cdi_resolve_devices_from_file (const char        *path,
       return true;
     }
 
-  kind = json_string_value (json_object_get (spec, "kind"));
-  devices = json_object_get (spec, "devices");
-
-  if (!append_container_edits (resolved, json_object_get (spec, "containerEdits"), error))
+  if (!cdi_resolved_edits_append_spec (resolved, spec, error))
     goto fail;
 
   for (i = 0; i < n_fqdns; i++)
     {
-      CdiQualifiedName requested = { 0 };
-      json_t *device;
-
-      if (!cdi_parse_qualified_name (fqdns[i], &requested, error))
+      if (!cdi_resolved_edits_append_device (resolved, spec, fqdns[i], error))
         goto fail;
-
-      if (strcmp (requested.kind, kind) != 0)
-        {
-          cdi_set_error (error,
-                         "unresolvable CDI device %s: spec kind is %s",
-                         fqdns[i],
-                         kind);
-          cdi_qualified_name_clear (&requested);
-          goto fail;
-        }
-
-      device = find_device (devices, requested.name);
-      if (device == NULL)
-        {
-          cdi_set_error (error, "unresolvable CDI device %s: device not found", fqdns[i]);
-          cdi_qualified_name_clear (&requested);
-          goto fail;
-        }
-
-      if (!append_container_edits (resolved, json_object_get (device, "containerEdits"), error))
-        {
-          cdi_qualified_name_clear (&requested);
-          goto fail;
-        }
-
-      cdi_qualified_name_clear (&requested);
     }
 
   *out = resolved;

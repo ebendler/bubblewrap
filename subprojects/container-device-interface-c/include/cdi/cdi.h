@@ -71,6 +71,30 @@ const CdiMount *cdi_resolved_edits_get_mounts (const CdiResolvedEdits *edits,
 CdiUnsupportedMask cdi_resolved_edits_get_unsupported (const CdiResolvedEdits *edits);
 void cdi_resolved_edits_free (CdiResolvedEdits *edits);
 
+/*
+ * Load CDI specs from /etc/cdi and /var/run/cdi. If @errors is non-NULL, it is
+ * set to a newly allocated list of non-fatal load errors, or NULL when no such
+ * errors were recorded. The caller owns the returned registry and error list.
+ */
+CdiRegistry *cdi_registry_load_default (CdiErrorList **errors);
+/*
+ * Resolve requested CDI devices from a loaded registry. On entry, *@out and
+ * *@error are overwritten when their output pointers are non-NULL; existing
+ * objects are not consumed by this function. On success, *@out is non-NULL and
+ * *@error is NULL. On failure, *@out is NULL and *@error contains the reason
+ * unless the caller passed NULL.
+ */
+bool cdi_registry_resolve_many (CdiRegistry        *registry,
+                                const char * const *fqdns,
+                                size_t              n_fqdns,
+                                CdiResolvedEdits  **out,
+                                CdiError          **error);
+void cdi_registry_free (CdiRegistry *registry);
+size_t cdi_error_list_count (const CdiErrorList *errors);
+const char *cdi_error_list_get (const CdiErrorList *errors,
+                                size_t              index);
+void cdi_error_list_free (CdiErrorList *errors);
+
 #ifdef CDI_TESTING
 CdiResolvedEdits *cdi_resolved_edits_new_for_tests (void);
 bool cdi_resolved_edits_add_env_for_tests (CdiResolvedEdits *edits,
@@ -89,6 +113,9 @@ bool cdi_resolve_devices_from_file_for_tests (const char        *path,
                                               size_t             n_fqdns,
                                               CdiResolvedEdits **out,
                                               CdiError         **error);
+CdiRegistry *cdi_registry_load_dirs_for_tests (const char     * const *dirs,
+                                               size_t                 n_dirs,
+                                               CdiErrorList         **errors);
 #endif
 
 #ifdef __cplusplus

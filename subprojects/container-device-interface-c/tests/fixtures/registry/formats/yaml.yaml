@@ -1,0 +1,7 @@
+cdiVersion: 1.1.0
+kind: vendor.com/yaml
+devices:
+  - name: !!str 0
+    containerEdits:
+      env:
+        - FORMAT_YAML=1

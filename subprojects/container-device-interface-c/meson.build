@@ -16,6 +16,7 @@ cdi_sources = [
   'src/cdi-error.c',
   'src/cdi-fqdn.c',
   'src/cdi-parse.c',
+  'src/cdi-registry.c',
   'src/cdi-yaml.c',
 ]
 cdi_config_h = configuration_data()
