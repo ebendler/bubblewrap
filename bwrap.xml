@@ -304,6 +304,20 @@
       <listitem><para>Equal to <option>--dev-bind</option> but ignores non-existent <arg choice="plain">SRC</arg></para></listitem>
     </varlistentry>
     <varlistentry>
+      <term><option>--cdi-device <arg choice="plain">FQDN</arg></option></term>
+      <listitem>
+        <para>
+          If <command>bwrap</command> was built with CDI support, add a CDI
+          device by fully-qualified device name, resolving specs from
+          <filename>/etc/cdi</filename> and <filename>/var/run/cdi</filename>.
+          Supported CDI edits are translated into environment variables,
+          device bind mounts, and regular bind mounts. CDI hooks, network
+          devices, additional groups, and Intel RDT edits are ignored with
+          warnings.
+        </para>
+      </listitem>
+    </varlistentry>
+    <varlistentry>
       <term><option>--ro-bind <arg choice="plain">SRC</arg> <arg choice="plain">DEST</arg></option></term>
       <listitem><para>Bind mount the host path <arg choice="plain">SRC</arg> readonly on <arg choice="plain">DEST</arg></para></listitem>
     </varlistentry>

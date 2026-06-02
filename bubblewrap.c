@@ -38,6 +38,10 @@
 
 #include "utils.h"
 #include "network.h"
+
+#ifdef HAVE_CDI
+#include <cdi/cdi.h>
+#endif
 #include "bind-mount.h"
 
 #ifndef CLONE_NEWCGROUP
@@ -233,6 +237,18 @@ struct _SeccompProgram
 };
 
 DEFINE_LINKED_LIST (SeccompProgram, seccomp_program)
+
+#ifdef HAVE_CDI
+typedef struct _CdiDeviceRequest CdiDeviceRequest;
+
+struct _CdiDeviceRequest
+{
+  const char       *fqdn;
+  CdiDeviceRequest *next;
+};
+
+DEFINE_LINKED_LIST (CdiDeviceRequest, cdi_device_request)
+#endif
 
 static SeccompProgram *
 seccomp_program_new (int *fd)
@@ -1719,6 +1735,24 @@ parse_args_recurse (int          *argcp,
           argv += 2;
           argc -= 2;
         }
+#ifdef HAVE_CDI
+      else if (strcmp (arg, "--cdi-device") == 0)
+        {
+          CdiDeviceRequest *request;
+
+          if (argc < 2)
+            die ("--cdi-device takes one argument");
+
+          if (!cdi_is_qualified_name (argv[1]))
+            die ("Invalid CDI device name: %s", argv[1]);
+
+          request = _cdi_device_request_append_new ();
+          request->fqdn = argv[1];
+
+          argv += 1;
+          argc -= 1;
+        }
+#endif
       else if (strcmp (arg, "--bind-fd") == 0 ||
                strcmp (arg, "--ro-bind-fd") == 0)
         {
@@ -2577,6 +2611,136 @@ namespace_ids_write (int    fd,
     }
 }
 
+#ifdef HAVE_CDI
+static char *
+cdi_strndup_for_bwrap (const char *value,
+                       size_t      len)
+{
+  char *copy = xmalloc (len + 1);
+
+  memcpy (copy, value, len);
+  copy[len] = '\0';
+  return copy;
+}
+
+static void
+warn_cdi_discovery_errors (const CdiErrorList *errors)
+{
+  size_t i;
+  size_t n = cdi_error_list_count (errors);
+
+  for (i = 0; i < n; i++)
+    warn ("CDI discovery warning: %s", cdi_error_list_get (errors, i));
+}
+
+static void
+warn_cdi_unsupported (CdiUnsupportedMask unsupported)
+{
+  if ((unsupported & CDI_UNSUPPORTED_HOOKS) != 0)
+    warn ("CDI hooks are not executed by bwrap; ignoring hook edits");
+
+  if ((unsupported & CDI_UNSUPPORTED_NET_DEVICES) != 0)
+    warn ("CDI netDevices are not supported by bwrap; ignoring network device edits");
+
+  if ((unsupported & CDI_UNSUPPORTED_ADDITIONAL_GIDS) != 0)
+    warn ("CDI additionalGids are not supported by bwrap; ignoring additional group edits");
+
+  if ((unsupported & CDI_UNSUPPORTED_INTEL_RDT) != 0)
+    warn ("CDI intelRdt is not supported by bwrap; ignoring Intel RDT edits");
+}
+
+static void
+append_cdi_setenv (const CdiEnv *env)
+{
+  const char *eq = strchr (env->value, '=');
+  cleanup_free char *name = NULL;
+
+  if (eq == NULL || eq == env->value)
+    die ("Invalid CDI environment variable: %s", env->value);
+
+  name = cdi_strndup_for_bwrap (env->value, (size_t) (eq - env->value));
+  xsetenv (name, eq + 1, 1);
+}
+
+static void
+append_cdi_env (const CdiResolvedEdits *edits)
+{
+  const CdiEnv *env;
+  size_t n;
+  size_t i;
+
+  env = cdi_resolved_edits_get_env (edits, &n);
+  for (i = 0; i < n; i++)
+    append_cdi_setenv (&env[i]);
+}
+
+static void
+append_cdi_bind_ops (const CdiResolvedEdits *edits)
+{
+  const CdiDeviceNode *nodes;
+  const CdiMount *mounts;
+  size_t n;
+  size_t i;
+
+  nodes = cdi_resolved_edits_get_device_nodes (edits, &n);
+  for (i = 0; i < n; i++)
+    {
+      SetupOp *op = setup_op_new (SETUP_DEV_BIND_MOUNT);
+      const char *source = nodes[i].host_path != NULL ? nodes[i].host_path : nodes[i].path;
+
+      op->source = xstrdup (source);
+      op->dest = xstrdup (nodes[i].path);
+    }
+
+  mounts = cdi_resolved_edits_get_mounts (edits, &n);
+  for (i = 0; i < n; i++)
+    {
+      SetupOp *op = setup_op_new (mounts[i].readonly ? SETUP_RO_BIND_MOUNT : SETUP_BIND_MOUNT);
+
+      op->source = xstrdup (mounts[i].host_path);
+      op->dest = xstrdup (mounts[i].container_path);
+    }
+}
+
+static void
+apply_cdi_devices (void)
+{
+  CdiRegistry *registry;
+  CdiResolvedEdits *edits = NULL;
+  CdiErrorList *errors = NULL;
+  CdiError *error = NULL;
+  const char **fqdns;
+  size_t n_fqdns = 0;
+  size_t i = 0;
+  CdiDeviceRequest *request;
+
+  for (request = cdi_device_requests; request != NULL; request = request->next)
+    n_fqdns++;
+
+  fqdns = xcalloc (n_fqdns, sizeof (*fqdns));
+  for (request = cdi_device_requests; request != NULL; request = request->next)
+    fqdns[i++] = request->fqdn;
+
+  registry = cdi_registry_load_default (&errors);
+  warn_cdi_discovery_errors (errors);
+  if (registry == NULL)
+    die ("Can't load CDI registry");
+
+  if (!cdi_registry_resolve_many (registry, fqdns, n_fqdns, &edits, &error))
+    die ("Can't resolve CDI device: %s", cdi_error_message (error));
+
+  warn_cdi_unsupported (cdi_resolved_edits_get_unsupported (edits));
+  append_cdi_env (edits);
+  append_cdi_bind_ops (edits);
+
+  cdi_error_free (error);
+  cdi_error_list_free (errors);
+  cdi_resolved_edits_free (edits);
+  cdi_registry_free (registry);
+  free (fqdns);
+}
+#endif
+
 int
 main (int    argc,
       char **argv)
@@ -2646,6 +2810,11 @@ main (int    argc,
   /* suck the args into a cleanup_free variable to control their lifecycle */
   args_data = opt_args_data;
   opt_args_data = NULL;
+
+#ifdef HAVE_CDI
+  if (cdi_device_requests != NULL)
+    apply_cdi_devices ();
+#endif
 
   if (opt_userns_block_fd != -1 && !opt_unshare_user)
     die ("--userns-block-fd requires --unshare-user");
