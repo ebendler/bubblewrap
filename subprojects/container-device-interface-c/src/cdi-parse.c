@@ -1,7 +1,32 @@
 #include "cdi-private.h"
 
 #include <jansson.h>
+#include <stdint.h>
 #include <string.h>
+
+typedef enum
+{
+  CDI_SPEC_VERSION_0_3_0 = 0,
+  CDI_SPEC_VERSION_0_4_0,
+  CDI_SPEC_VERSION_0_5_0,
+  CDI_SPEC_VERSION_0_6_0,
+  CDI_SPEC_VERSION_0_7_0,
+  CDI_SPEC_VERSION_0_8_0,
+  CDI_SPEC_VERSION_1_0_0,
+  CDI_SPEC_VERSION_1_1_0,
+  CDI_SPEC_VERSION_LAST,
+} CdiSpecVersion;
+
+static const char * const cdi_spec_version_strings[CDI_SPEC_VERSION_LAST] = {
+  "0.3.0",
+  "0.4.0",
+  "0.5.0",
+  "0.6.0",
+  "0.7.0",
+  "0.8.0",
+  "1.0.0",
+  "1.1.0",
+};
 
 static bool
 has_suffix (const char *value,
@@ -50,6 +75,51 @@ validate_allowed_keys (json_t *object,
     }
 
   return true;
+}
+
+static const char *
+cdi_spec_version_string (CdiSpecVersion version)
+{
+  return version < CDI_SPEC_VERSION_LAST ? cdi_spec_version_strings[version] : "unknown";
+}
+
+static bool
+parse_cdi_version (const char     *declared,
+                   CdiSpecVersion *out,
+                   CdiError      **error)
+{
+  size_t i;
+
+  for (i = 0; i < CDI_SPEC_VERSION_LAST; i++)
+    {
+      if (strcmp (declared, cdi_spec_version_strings[i]) == 0)
+        {
+          *out = (CdiSpecVersion) i;
+          return true;
+        }
+    }
+
+  cdi_set_error (error,
+                 "unsupported cdiVersion %s; supported versions are 0.3.0, 0.4.0, 0.5.0, "
+                 "0.6.0, 0.7.0, 0.8.0, 1.0.0, and 1.1.0",
+                 declared);
+  return false;
+}
+
+static bool
+require_cdi_version (CdiSpecVersion  declared,
+                     CdiSpecVersion  required,
+                     const char     *field,
+                     CdiError      **error)
+{
+  if (declared >= required)
+    return true;
+
+  cdi_set_error (error,
+                 "%s requires cdiVersion %s or newer",
+                 field,
+                 cdi_spec_version_string (required));
+  return false;
 }
 
 static json_t *
@@ -108,6 +178,26 @@ get_required_non_empty_string (json_t *object,
 }
 
 static bool
+validate_env_value (const char *env_value,
+                    const char *where,
+                    size_t      index,
+                    CdiError  **error)
+{
+  const char *equals = strchr (env_value, '=');
+
+  if (equals == NULL || equals == env_value)
+    {
+      cdi_set_error (error,
+                     "%s environment value %zu must contain a non-empty name and '='",
+                     where,
+                     index);
+      return false;
+    }
+
+  return true;
+}
+
+static bool
 validate_env (json_t *env,
               const char *where,
               CdiError **error)
@@ -124,7 +214,6 @@ validate_env (json_t *env,
   json_array_foreach (env, i, value)
     {
       const char *env_value;
-      const char *equals;
 
       if (!json_is_string (value))
         {
@@ -133,14 +222,534 @@ validate_env (json_t *env,
         }
 
       env_value = json_string_value (value);
-      equals = strchr (env_value, '=');
-      if (equals == NULL || equals == env_value)
+      if (!validate_env_value (env_value, where, i, error))
+        return false;
+    }
+
+  return true;
+}
+
+static bool
+validate_optional_string (json_t      *object,
+                          const char  *key,
+                          const char  *where,
+                          bool         non_empty,
+                          const char **out,
+                          CdiError   **error)
+{
+  json_t *value = json_object_get (object, key);
+  const char *string_value;
+
+  if (out != NULL)
+    *out = NULL;
+
+  if (value == NULL)
+    return true;
+
+  if (!json_is_string (value))
+    {
+      cdi_set_error (error, "%s field %s must be a string", where, key);
+      return false;
+    }
+
+  string_value = json_string_value (value);
+  if (non_empty && string_value[0] == '\0')
+    {
+      cdi_set_error (error, "%s field %s must be non-empty", where, key);
+      return false;
+    }
+
+  if (out != NULL)
+    *out = string_value;
+  return true;
+}
+
+static bool
+validate_optional_integer (json_t     *object,
+                           const char *key,
+                           const char *where,
+                           bool        non_negative,
+                           CdiError  **error)
+{
+  json_t *value = json_object_get (object, key);
+  json_int_t integer;
+
+  if (value == NULL)
+    return true;
+
+  if (!json_is_integer (value))
+    {
+      cdi_set_error (error, "%s field %s must be an integer", where, key);
+      return false;
+    }
+
+  integer = json_integer_value (value);
+  if (non_negative && integer < 0)
+    {
+      cdi_set_error (error, "%s field %s must be non-negative", where, key);
+      return false;
+    }
+
+  return true;
+}
+
+static bool
+validate_uint32_value (json_t     *value,
+                       const char *where,
+                       CdiError  **error)
+{
+  json_int_t integer;
+
+  if (!json_is_integer (value))
+    {
+      cdi_set_error (error, "%s must be an integer", where);
+      return false;
+    }
+
+  integer = json_integer_value (value);
+  if (integer < 0 || integer > (json_int_t) UINT32_MAX)
+    {
+      cdi_set_error (error, "%s must be a uint32", where);
+      return false;
+    }
+
+  return true;
+}
+
+static bool
+validate_string_array (json_t     *array,
+                       const char *where,
+                       CdiError  **error)
+{
+  size_t i;
+  json_t *value;
+
+  if (!json_is_array (array))
+    {
+      cdi_set_error (error, "%s must be an array", where);
+      return false;
+    }
+
+  json_array_foreach (array, i, value)
+    {
+      if (!json_is_string (value))
+        {
+          cdi_set_error (error, "%s value %zu must be a string", where, i);
+          return false;
+        }
+    }
+
+  return true;
+}
+
+static bool
+validate_device_permissions (const char *permissions,
+                             CdiError  **error)
+{
+  bool seen_read = false;
+  bool seen_write = false;
+  bool seen_mknod = false;
+  size_t i;
+
+  if (permissions[0] == '\0')
+    {
+      cdi_set_error (error, "deviceNode permissions must be non-empty");
+      return false;
+    }
+
+  for (i = 0; permissions[i] != '\0'; i++)
+    {
+      bool *seen;
+
+      switch (permissions[i])
+        {
+        case 'r':
+          seen = &seen_read;
+          break;
+
+        case 'w':
+          seen = &seen_write;
+          break;
+
+        case 'm':
+          seen = &seen_mknod;
+          break;
+
+        default:
+          cdi_set_error (error,
+                         "deviceNode permissions contain invalid permission %c",
+                         permissions[i]);
+          return false;
+        }
+
+      if (*seen)
         {
           cdi_set_error (error,
-                         "%s environment value %zu must contain a non-empty name and '='",
-                         where,
-                         i);
+                         "deviceNode permissions contain duplicate permission %c",
+                         permissions[i]);
           return false;
+        }
+      *seen = true;
+    }
+
+  return true;
+}
+
+static bool
+validate_device_type (const char *type,
+                      const char *path,
+                      CdiError  **error)
+{
+  if (type == NULL ||
+      strcmp (type, "") == 0 ||
+      strcmp (type, "b") == 0 ||
+      strcmp (type, "c") == 0 ||
+      strcmp (type, "u") == 0 ||
+      strcmp (type, "p") == 0)
+    return true;
+
+  cdi_set_error (error, "deviceNode %s has invalid type %s", path, type);
+  return false;
+}
+
+static bool
+validate_annotations (json_t         *annotations,
+                      const char     *where,
+                      CdiSpecVersion  version,
+                      CdiError      **error)
+{
+  const char *key;
+  json_t *value;
+
+  if (!require_cdi_version (version, CDI_SPEC_VERSION_0_6_0, "annotations", error))
+    return false;
+
+  if (!json_is_object (annotations))
+    {
+      cdi_set_error (error, "%s annotations must be an object", where);
+      return false;
+    }
+
+  json_object_foreach (annotations, key, value)
+    {
+      if (!json_is_string (value))
+        {
+          cdi_set_error (error, "%s annotations value for %s must be a string", where, key);
+          return false;
+        }
+    }
+
+  return true;
+}
+
+static bool
+kind_class_name_has_dot (const char *kind)
+{
+  const char *slash = strchr (kind, '/');
+
+  return slash != NULL && strchr (slash + 1, '.') != NULL;
+}
+
+static bool
+validate_hook_name (const char *hook_name)
+{
+  static const char * const known_hook_names[] = {
+    "prestart",
+    "createRuntime",
+    "createContainer",
+    "startContainer",
+    "poststart",
+    "poststop",
+    NULL,
+  };
+  size_t i;
+
+  for (i = 0; known_hook_names[i] != NULL; i++)
+    {
+      if (strcmp (hook_name, known_hook_names[i]) == 0)
+        return true;
+    }
+
+  return false;
+}
+
+static bool
+validate_hook (json_t     *hook,
+               size_t      index,
+               const char *where,
+               CdiError  **error)
+{
+  static const char * const allowed[] = {
+    "hookName",
+    "path",
+    "args",
+    "env",
+    "timeout",
+    NULL,
+  };
+  const char *hook_name;
+  const char *path;
+  json_t *args;
+  json_t *env;
+  json_t *timeout;
+
+  if (!json_is_object (hook))
+    {
+      cdi_set_error (error, "%s hooks value %zu must be an object", where, index);
+      return false;
+    }
+
+  if (!validate_allowed_keys (hook, "hook", allowed, error))
+    return false;
+
+  if (!get_required_non_empty_string (hook, "hookName", "hook", &hook_name, error) ||
+      !get_required_non_empty_string (hook, "path", "hook", &path, error))
+    return false;
+
+  if (!validate_hook_name (hook_name))
+    {
+      cdi_set_error (error, "hook field hookName has unknown CDI hook name: %s", hook_name);
+      return false;
+    }
+
+  if (path[0] != '/')
+    {
+      cdi_set_error (error, "hook field path must be absolute");
+      return false;
+    }
+
+  args = json_object_get (hook, "args");
+  if (args != NULL && !validate_string_array (args, "hook args", error))
+    return false;
+
+  env = json_object_get (hook, "env");
+  if (env != NULL && !validate_env (env, "hook", error))
+    return false;
+
+  timeout = json_object_get (hook, "timeout");
+  if (timeout != NULL)
+    {
+      if (!validate_uint32_value (timeout, "hook field timeout", error))
+        return false;
+
+      if (json_integer_value (timeout) <= 0)
+        {
+          cdi_set_error (error, "hook field timeout must be greater than zero");
+          return false;
+        }
+    }
+
+  return true;
+}
+
+static bool
+validate_hooks (json_t     *hooks,
+                const char *where,
+                CdiError  **error)
+{
+  size_t i;
+  json_t *hook;
+
+  if (!json_is_array (hooks))
+    {
+      cdi_set_error (error, "%s hooks must be an array", where);
+      return false;
+    }
+
+  json_array_foreach (hooks, i, hook)
+    {
+      if (!validate_hook (hook, i, where, error))
+        return false;
+    }
+
+  return true;
+}
+
+static bool
+validate_additional_gids (json_t     *gids,
+                          const char *where,
+                          CdiError  **error)
+{
+  size_t i;
+  json_t *gid;
+
+  if (!json_is_array (gids))
+    {
+      cdi_set_error (error, "%s additionalGids must be an array", where);
+      return false;
+    }
+
+  json_array_foreach (gids, i, gid)
+    {
+      if (!validate_uint32_value (gid, "additionalGids value", error))
+        return false;
+    }
+
+  return true;
+}
+
+static bool
+validate_intel_rdt_clos_id (const char *clos_id,
+                            CdiError  **error)
+{
+  if (strcmp (clos_id, "") == 0 || strcmp (clos_id, "/") == 0)
+    return true;
+
+  if (strlen (clos_id) >= 4096 ||
+      strcmp (clos_id, ".") == 0 ||
+      strcmp (clos_id, "..") == 0 ||
+      strpbrk (clos_id, "/\n") != NULL)
+    {
+      cdi_set_error (error, "invalid ClosID");
+      return false;
+    }
+
+  return true;
+}
+
+static bool
+validate_intel_rdt (json_t         *intel_rdt,
+                    const char     *where,
+                    CdiSpecVersion  version,
+                    CdiError      **error)
+{
+  static const char * const allowed[] = {
+    "closID",
+    "l3CacheSchema",
+    "memBwSchema",
+    "schemata",
+    "enableMonitoring",
+    NULL,
+  };
+  const char *clos_id;
+  json_t *schemata;
+  json_t *enable_monitoring;
+
+  if (!json_is_object (intel_rdt))
+    {
+      cdi_set_error (error, "%s intelRdt must be an object", where);
+      return false;
+    }
+
+  if (!validate_allowed_keys (intel_rdt, "intelRdt", allowed, error))
+    return false;
+
+  if (!validate_optional_string (intel_rdt, "closID", "intelRdt", false, &clos_id, error) ||
+      !validate_optional_string (intel_rdt, "l3CacheSchema", "intelRdt", false, NULL, error) ||
+      !validate_optional_string (intel_rdt, "memBwSchema", "intelRdt", false, NULL, error))
+    return false;
+
+  if (clos_id != NULL && !validate_intel_rdt_clos_id (clos_id, error))
+    return false;
+
+  schemata = json_object_get (intel_rdt, "schemata");
+  if (schemata != NULL)
+    {
+      if (!require_cdi_version (version, CDI_SPEC_VERSION_1_1_0, "intelRdt.schemata", error))
+        return false;
+
+      if (!validate_string_array (schemata, "intelRdt schemata", error))
+        return false;
+    }
+
+  enable_monitoring = json_object_get (intel_rdt, "enableMonitoring");
+  if (enable_monitoring != NULL)
+    {
+      if (!require_cdi_version (version,
+                                CDI_SPEC_VERSION_1_1_0,
+                                "intelRdt.enableMonitoring",
+                                error))
+        return false;
+
+      if (!json_is_boolean (enable_monitoring))
+        {
+          cdi_set_error (error, "intelRdt field enableMonitoring must be a boolean");
+          return false;
+        }
+    }
+
+  return true;
+}
+
+static bool
+validate_net_device (json_t     *net_device,
+                     size_t      index,
+                     const char *where,
+                     const char **host_interface_name,
+                     const char **name,
+                     CdiError  **error)
+{
+  static const char * const allowed[] = {
+    "hostInterfaceName",
+    "name",
+    NULL,
+  };
+
+  if (!json_is_object (net_device))
+    {
+      cdi_set_error (error, "%s netDevices value %zu must be an object", where, index);
+      return false;
+    }
+
+  if (!validate_allowed_keys (net_device, "netDevice", allowed, error))
+    return false;
+
+  return get_required_non_empty_string (net_device,
+                                        "hostInterfaceName",
+                                        "netDevice",
+                                        host_interface_name,
+                                        error) &&
+         get_required_non_empty_string (net_device, "name", "netDevice", name, error);
+}
+
+static bool
+validate_net_devices (json_t     *net_devices,
+                      const char *where,
+                      CdiError  **error)
+{
+  size_t i;
+  json_t *net_device;
+
+  if (!json_is_array (net_devices))
+    {
+      cdi_set_error (error, "%s netDevices must be an array", where);
+      return false;
+    }
+
+  json_array_foreach (net_devices, i, net_device)
+    {
+      const char *host_interface_name;
+      const char *name;
+      size_t j;
+
+      if (!validate_net_device (net_device,
+                                i,
+                                where,
+                                &host_interface_name,
+                                &name,
+                                error))
+        return false;
+
+      for (j = 0; j < i; j++)
+        {
+          json_t *other = json_array_get (net_devices, j);
+          const char *other_host_interface_name = json_string_value (
+            json_object_get (other, "hostInterfaceName"));
+          const char *other_name = json_string_value (json_object_get (other, "name"));
+
+          if (strcmp (host_interface_name, other_host_interface_name) == 0)
+            {
+              cdi_set_error (error,
+                             "duplicate CDI netDevice hostInterfaceName: %s",
+                             host_interface_name);
+              return false;
+            }
+
+          if (strcmp (name, other_name) == 0)
+            {
+              cdi_set_error (error, "duplicate CDI netDevice name: %s", name);
+              return false;
+            }
         }
     }
 
@@ -151,15 +760,25 @@ static bool
 validate_device_node (json_t *node,
                       size_t index,
                       const char *where,
+                      CdiSpecVersion version,
                       CdiError **error)
 {
   static const char * const allowed[] = {
     "path",
     "hostPath",
+    "type",
+    "major",
+    "minor",
+    "fileMode",
+    "permissions",
+    "uid",
+    "gid",
     NULL,
   };
   json_t *host_path;
+  const char *permissions;
   const char *path;
+  const char *type;
 
   if (!json_is_object (node))
     {
@@ -174,11 +793,40 @@ validate_device_node (json_t *node,
     return false;
 
   host_path = json_object_get (node, "hostPath");
-  if (host_path != NULL && !json_is_null (host_path) && !json_is_string (host_path))
+  if (host_path != NULL)
     {
-      cdi_set_error (error, "deviceNode field hostPath must be a string or null");
-      return false;
+      if (!require_cdi_version (version, CDI_SPEC_VERSION_0_5_0, "deviceNode.hostPath", error))
+        return false;
+
+      if (!json_is_null (host_path) && !json_is_string (host_path))
+        {
+          cdi_set_error (error, "deviceNode field hostPath must be a string or null");
+          return false;
+        }
     }
+
+  if (!validate_optional_string (node, "type", "deviceNode", false, &type, error) ||
+      !validate_optional_integer (node, "major", "deviceNode", false, error) ||
+      !validate_optional_integer (node, "minor", "deviceNode", false, error) ||
+      !validate_optional_integer (node, "fileMode", "deviceNode", true, error))
+    return false;
+
+  if (!validate_device_type (type, path, error))
+    return false;
+
+  if (json_object_get (node, "uid") != NULL &&
+      !validate_uint32_value (json_object_get (node, "uid"), "deviceNode field uid", error))
+    return false;
+
+  if (json_object_get (node, "gid") != NULL &&
+      !validate_uint32_value (json_object_get (node, "gid"), "deviceNode field gid", error))
+    return false;
+
+  if (!validate_optional_string (node, "permissions", "deviceNode", false, &permissions, error))
+    return false;
+
+  if (permissions != NULL && !validate_device_permissions (permissions, error))
+    return false;
 
   return true;
 }
@@ -186,6 +834,7 @@ validate_device_node (json_t *node,
 static bool
 validate_device_nodes (json_t *nodes,
                        const char *where,
+                       CdiSpecVersion version,
                        CdiError **error)
 {
   size_t i;
@@ -199,7 +848,7 @@ validate_device_nodes (json_t *nodes,
 
   json_array_foreach (nodes, i, node)
     {
-      if (!validate_device_node (node, i, where, error))
+      if (!validate_device_node (node, i, where, version, error))
         return false;
     }
 
@@ -236,11 +885,13 @@ static bool
 validate_mount (json_t *mount,
                 size_t index,
                 const char *where,
+                CdiSpecVersion version,
                 CdiError **error)
 {
   static const char * const allowed[] = {
     "hostPath",
     "containerPath",
+    "type",
     "options",
     NULL,
   };
@@ -261,6 +912,15 @@ validate_mount (json_t *mount,
       !get_required_non_empty_string (mount, "containerPath", "mount", &container_path, error))
     return false;
 
+  if (json_object_get (mount, "type") != NULL)
+    {
+      if (!require_cdi_version (version, CDI_SPEC_VERSION_0_4_0, "mount.type", error))
+        return false;
+
+      if (!validate_optional_string (mount, "type", "mount", false, NULL, error))
+        return false;
+    }
+
   options = json_object_get (mount, "options");
   if (options != NULL && !validate_mount_options (options, "mount", error))
     return false;
@@ -271,6 +931,7 @@ validate_mount (json_t *mount,
 static bool
 validate_mounts (json_t *mounts,
                  const char *where,
+                 CdiSpecVersion version,
                  CdiError **error)
 {
   size_t i;
@@ -284,7 +945,7 @@ validate_mounts (json_t *mounts,
 
   json_array_foreach (mounts, i, mount)
     {
-      if (!validate_mount (mount, i, where, error))
+      if (!validate_mount (mount, i, where, version, error))
         return false;
     }
 
@@ -294,17 +955,26 @@ validate_mounts (json_t *mounts,
 static bool
 validate_container_edits (json_t *edits,
                           const char *where,
+                          CdiSpecVersion version,
                           CdiError **error)
 {
   static const char * const allowed[] = {
     "env",
     "deviceNodes",
     "mounts",
+    "hooks",
+    "additionalGids",
+    "intelRdt",
+    "netDevices",
     NULL,
   };
   json_t *env;
   json_t *device_nodes;
   json_t *mounts;
+  json_t *hooks;
+  json_t *additional_gids;
+  json_t *intel_rdt;
+  json_t *net_devices;
 
   if (!json_is_object (edits))
     {
@@ -320,12 +990,46 @@ validate_container_edits (json_t *edits,
     return false;
 
   device_nodes = json_object_get (edits, "deviceNodes");
-  if (device_nodes != NULL && !validate_device_nodes (device_nodes, where, error))
+  if (device_nodes != NULL && !validate_device_nodes (device_nodes, where, version, error))
     return false;
 
   mounts = json_object_get (edits, "mounts");
-  if (mounts != NULL && !validate_mounts (mounts, where, error))
+  if (mounts != NULL && !validate_mounts (mounts, where, version, error))
     return false;
+
+  hooks = json_object_get (edits, "hooks");
+  if (hooks != NULL && !validate_hooks (hooks, where, error))
+    return false;
+
+  additional_gids = json_object_get (edits, "additionalGids");
+  if (additional_gids != NULL)
+    {
+      if (!require_cdi_version (version, CDI_SPEC_VERSION_0_7_0, "additionalGids", error))
+        return false;
+
+      if (!validate_additional_gids (additional_gids, where, error))
+        return false;
+    }
+
+  intel_rdt = json_object_get (edits, "intelRdt");
+  if (intel_rdt != NULL)
+    {
+      if (!require_cdi_version (version, CDI_SPEC_VERSION_0_7_0, "intelRdt", error))
+        return false;
+
+      if (!validate_intel_rdt (intel_rdt, where, version, error))
+        return false;
+    }
+
+  net_devices = json_object_get (edits, "netDevices");
+  if (net_devices != NULL)
+    {
+      if (!require_cdi_version (version, CDI_SPEC_VERSION_1_1_0, "netDevices", error))
+        return false;
+
+      if (!validate_net_devices (net_devices, where, error))
+        return false;
+    }
 
   return true;
 }
@@ -333,14 +1037,17 @@ validate_container_edits (json_t *edits,
 static bool
 validate_device (json_t *device,
                  size_t index,
+                 CdiSpecVersion version,
                  CdiError **error)
 {
   static const char * const allowed[] = {
     "name",
     "containerEdits",
+    "annotations",
     NULL,
   };
   const char *name;
+  json_t *annotations;
   json_t *edits;
 
   if (!json_is_object (device))
@@ -355,15 +1062,20 @@ validate_device (json_t *device,
   if (!get_required_non_empty_string (device, "name", "device", &name, error))
     return false;
 
+  annotations = json_object_get (device, "annotations");
+  if (annotations != NULL && !validate_annotations (annotations, "device", version, error))
+    return false;
+
   edits = get_required_member (device, "containerEdits", "device", error);
   if (edits == NULL)
     return false;
 
-  return validate_container_edits (edits, "device", error);
+  return validate_container_edits (edits, "device", version, error);
 }
 
 static bool
 validate_devices (json_t *devices,
+                  CdiSpecVersion version,
                   CdiError **error)
 {
   size_t i;
@@ -381,7 +1093,7 @@ validate_devices (json_t *devices,
       json_t *other;
       const char *name;
 
-      if (!validate_device (device, i, error))
+      if (!validate_device (device, i, version, error))
         return false;
 
       name = json_string_value (json_object_get (device, "name"));
@@ -414,12 +1126,15 @@ validate_spec (json_t *spec,
   static const char * const allowed[] = {
     "cdiVersion",
     "kind",
+    "annotations",
     "containerEdits",
     "devices",
     NULL,
   };
   const char *cdi_version;
   const char *kind;
+  CdiSpecVersion version;
+  json_t *annotations;
   json_t *container_edits;
   json_t *devices;
 
@@ -436,16 +1151,30 @@ validate_spec (json_t *spec,
       !get_required_string (spec, "kind", "CDI spec", &kind, error))
     return false;
 
+  if (!parse_cdi_version (cdi_version, &version, error))
+    return false;
+
+  if (kind_class_name_has_dot (kind) &&
+      !require_cdi_version (version,
+                            CDI_SPEC_VERSION_0_6_0,
+                            "kind class names containing '.'",
+                            error))
+    return false;
+
+  annotations = json_object_get (spec, "annotations");
+  if (annotations != NULL && !validate_annotations (annotations, "CDI spec", version, error))
+    return false;
+
   container_edits = json_object_get (spec, "containerEdits");
   if (container_edits != NULL &&
-      !validate_container_edits (container_edits, "CDI spec", error))
+      !validate_container_edits (container_edits, "CDI spec", version, error))
     return false;
 
   devices = get_required_member (spec, "devices", "CDI spec", error);
   if (devices == NULL)
     return false;
 
-  return validate_devices (devices, error);
+  return validate_devices (devices, version, error);
 }
 
 static bool
@@ -561,6 +1290,18 @@ append_container_edits (CdiResolvedEdits *resolved,
 {
   if (edits == NULL)
     return true;
+
+  if (json_object_get (edits, "hooks") != NULL)
+    cdi_resolved_edits_add_unsupported (resolved, CDI_UNSUPPORTED_HOOKS);
+
+  if (json_object_get (edits, "netDevices") != NULL)
+    cdi_resolved_edits_add_unsupported (resolved, CDI_UNSUPPORTED_NET_DEVICES);
+
+  if (json_object_get (edits, "additionalGids") != NULL)
+    cdi_resolved_edits_add_unsupported (resolved, CDI_UNSUPPORTED_ADDITIONAL_GIDS);
+
+  if (json_object_get (edits, "intelRdt") != NULL)
+    cdi_resolved_edits_add_unsupported (resolved, CDI_UNSUPPORTED_INTEL_RDT);
 
   return append_env (resolved, json_object_get (edits, "env"), error) &&
          append_device_nodes (resolved, json_object_get (edits, "deviceNodes"), error) &&

@@ -42,6 +42,36 @@ message_has (const CdiError *error,
   return strstr (cdi_error_message (error), needle) != NULL;
 }
 
+static void
+ok_rejects_fixture (const char  *fixture_dir,
+                    const char  *name,
+                    const char **fqdns,
+                    size_t       n_fqdns,
+                    const char  *needle,
+                    int          number,
+                    const char  *description)
+{
+  CdiResolvedEdits *edits = NULL;
+  CdiError *error = NULL;
+  char *path = fixture_path (fixture_dir, name);
+
+  if (path == NULL)
+    {
+      ok (0, number, description);
+      return;
+    }
+
+  ok (!cdi_resolve_devices_from_file_for_tests (path, fqdns, n_fqdns, &edits, &error) &&
+      edits == NULL &&
+      message_has (error, needle),
+      number,
+      description);
+
+  cdi_resolved_edits_free (edits);
+  cdi_error_free (error);
+  free (path);
+}
+
 int
 main (int argc,
       char **argv)
@@ -60,11 +90,14 @@ main (int argc,
   char *unknown_path;
   char *bad_env_path;
   char *duplicate_path;
+  char *version_too_low_path;
+  char *unsupported_fields_path;
   size_t count = 123;
   size_t node_count = 123;
   size_t mount_count = 123;
+  CdiUnsupportedMask mask;
 
-  printf ("1..28\n");
+  printf ("1..44\n");
 
   if (argc != 2)
     {
@@ -79,13 +112,17 @@ main (int argc,
   unknown_path = fixture_path (argv[1], "unknown-field.json");
   bad_env_path = fixture_path (argv[1], "bad-env.json");
   duplicate_path = fixture_path (argv[1], "duplicate-device.json");
+  version_too_low_path = fixture_path (argv[1], "version-too-low.json");
+  unsupported_fields_path = fixture_path (argv[1], "unsupported-fields.json");
   if (good_path == NULL ||
       good_yaml_path == NULL ||
       empty_yaml_path == NULL ||
       comment_only_yaml_path == NULL ||
       unknown_path == NULL ||
       bad_env_path == NULL ||
-      duplicate_path == NULL)
+      duplicate_path == NULL ||
+      version_too_low_path == NULL ||
+      unsupported_fields_path == NULL)
     {
       ok (0, 1, "fixture paths allocate");
       free (good_path);
@@ -95,6 +132,8 @@ main (int argc,
       free (unknown_path);
       free (bad_env_path);
       free (duplicate_path);
+      free (version_too_low_path);
+      free (unsupported_fields_path);
       return 1;
     }
   ok (1, 1, "fixture paths allocate");
@@ -271,6 +310,129 @@ main (int argc,
       28,
       "duplicate device names are rejected");
   cdi_error_free (error);
+  error = NULL;
+
+  ok (!cdi_resolve_devices_from_file_for_tests (version_too_low_path,
+                                                good_fqdns,
+                                                1,
+                                                &edits,
+                                                &error) &&
+      edits == NULL &&
+      message_has (error, "requires cdiVersion 1.1.0"),
+      29,
+      "version-gated field is rejected");
+  cdi_error_free (error);
+  error = NULL;
+
+  ok_rejects_fixture (argv[1],
+                      "version-hostpath-too-low.json",
+                      good_fqdns,
+                      1,
+                      "requires cdiVersion 0.5.0",
+                      30,
+                      "deviceNode hostPath version gate is rejected");
+  ok_rejects_fixture (argv[1],
+                      "version-mount-type-too-low.json",
+                      good_fqdns,
+                      1,
+                      "requires cdiVersion 0.4.0",
+                      31,
+                      "mount type version gate is rejected");
+  ok_rejects_fixture (argv[1],
+                      "version-annotations-too-low.json",
+                      good_fqdns,
+                      1,
+                      "requires cdiVersion 0.6.0",
+                      32,
+                      "annotations version gate is rejected");
+  ok_rejects_fixture (argv[1],
+                      "version-kind-class-dot-too-low.json",
+                      (const char *[]) { "nvidia.com/gpu.v1=0" },
+                      1,
+                      "requires cdiVersion 0.6.0",
+                      33,
+                      "kind class dot version gate is rejected");
+  ok_rejects_fixture (argv[1],
+                      "version-additionalgids-too-low.json",
+                      good_fqdns,
+                      1,
+                      "requires cdiVersion 0.7.0",
+                      34,
+                      "additionalGids version gate is rejected");
+  ok_rejects_fixture (argv[1],
+                      "version-intelrdt-too-low.json",
+                      good_fqdns,
+                      1,
+                      "requires cdiVersion 0.7.0",
+                      35,
+                      "intelRdt version gate is rejected");
+  ok_rejects_fixture (argv[1],
+                      "version-intelrdt-schemata-too-low.json",
+                      good_fqdns,
+                      1,
+                      "requires cdiVersion 1.1.0",
+                      36,
+                      "intelRdt schemata version gate is rejected");
+  ok_rejects_fixture (argv[1],
+                      "version-intelrdt-monitoring-too-low.json",
+                      good_fqdns,
+                      1,
+                      "requires cdiVersion 1.1.0",
+                      37,
+                      "intelRdt enableMonitoring version gate is rejected");
+  ok_rejects_fixture (argv[1],
+                      "invalid-device-type.json",
+                      good_fqdns,
+                      1,
+                      "invalid type",
+                      38,
+                      "invalid deviceNode type is rejected");
+  ok_rejects_fixture (argv[1],
+                      "invalid-clos-id.json",
+                      good_fqdns,
+                      1,
+                      "invalid ClosID",
+                      39,
+                      "invalid intelRdt closID is rejected");
+  ok_rejects_fixture (argv[1],
+                      "invalid-hook-timeout.json",
+                      good_fqdns,
+                      1,
+                      "uint32",
+                      40,
+                      "overlarge hook timeout is rejected");
+  ok_rejects_fixture (argv[1],
+                      "invalid-additionalgids.json",
+                      good_fqdns,
+                      1,
+                      "uint32",
+                      41,
+                      "malformed additionalGids is rejected");
+  ok_rejects_fixture (argv[1],
+                      "invalid-netdevices.json",
+                      good_fqdns,
+                      1,
+                      "non-empty",
+                      42,
+                      "malformed netDevices is rejected");
+
+  ok (cdi_resolve_devices_from_file_for_tests (unsupported_fields_path,
+                                               good_fqdns,
+                                               1,
+                                               &edits,
+                                               &error),
+      43,
+      "unsupported fields resolve successfully");
+  mask = cdi_resolved_edits_get_unsupported (edits);
+  ok ((mask & CDI_UNSUPPORTED_HOOKS) != 0 &&
+      (mask & CDI_UNSUPPORTED_NET_DEVICES) != 0 &&
+      (mask & CDI_UNSUPPORTED_ADDITIONAL_GIDS) != 0 &&
+      (mask & CDI_UNSUPPORTED_INTEL_RDT) != 0,
+      44,
+      "unsupported mask records all unsupported CDI classes");
+  cdi_resolved_edits_free (edits);
+  edits = NULL;
+  cdi_error_free (error);
 
   free (good_path);
   free (good_yaml_path);
@@ -279,6 +441,8 @@ main (int argc,
   free (unknown_path);
   free (bad_env_path);
   free (duplicate_path);
+  free (version_too_low_path);
+  free (unsupported_fields_path);
 
   return failures == 0 ? 0 : 1;
 }
