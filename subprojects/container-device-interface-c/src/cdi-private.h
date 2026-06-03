@@ -32,6 +32,8 @@ struct CdiResolvedEdits
 CDI_PRIVATE char *cdi_strdup (const char *value);
 CDI_PRIVATE char *cdi_strndup (const char *value,
                                size_t len);
+CDI_PRIVATE bool cdi_is_valid_kind (const char *value);
+CDI_PRIVATE bool cdi_is_valid_device_name (const char *value);
 CDI_PRIVATE void cdi_set_error (CdiError **error,
                                 const char *format,
                                 ...)

@@ -1062,6 +1062,12 @@ validate_device (json_t *device,
   if (!get_required_non_empty_string (device, "name", "device", &name, error))
     return false;
 
+  if (!cdi_is_valid_device_name (name))
+    {
+      cdi_set_error (error, "invalid CDI device name: %s", name);
+      return false;
+    }
+
   annotations = json_object_get (device, "annotations");
   if (annotations != NULL && !validate_annotations (annotations, "device", version, error))
     return false;
@@ -1153,6 +1159,12 @@ validate_spec (json_t *spec,
 
   if (!parse_cdi_version (cdi_version, &version, error))
     return false;
+
+  if (!cdi_is_valid_kind (kind))
+    {
+      cdi_set_error (error, "invalid CDI kind: %s", kind);
+      return false;
+    }
 
   if (kind_class_name_has_dot (kind) &&
       !require_cdi_version (version,

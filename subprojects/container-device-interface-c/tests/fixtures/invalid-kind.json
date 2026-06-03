@@ -1,0 +1,10 @@
+{
+  "cdiVersion": "1.1.0",
+  "kind": "nvidia.com",
+  "devices": [
+    {
+      "name": "0",
+      "containerEdits": {}
+    }
+  ]
+}

@@ -63,14 +63,53 @@ valid_device_name (const char *value,
 }
 
 static bool
+valid_kind (const char *value,
+            size_t      len)
+{
+  const char *slash;
+  size_t vendor_len;
+  size_t class_len;
+
+  if (value == NULL ||
+      len == 0 ||
+      value[0] == '/' ||
+      memchr (value, '=', len) != NULL)
+    return false;
+
+  slash = memchr (value, '/', len);
+  if (slash == NULL ||
+      slash == value ||
+      slash + 1 == value + len ||
+      memchr (slash + 1, '/', len - (size_t) (slash - value) - 1) != NULL)
+    return false;
+
+  vendor_len = (size_t) (slash - value);
+  class_len = len - vendor_len - 1;
+
+  return valid_kind_part (value, vendor_len) &&
+         valid_kind_part (slash + 1, class_len);
+}
+
+bool
+cdi_is_valid_kind (const char *value)
+{
+  return value != NULL && valid_kind (value, strlen (value));
+}
+
+bool
+cdi_is_valid_device_name (const char *value)
+{
+  return value != NULL && valid_device_name (value, strlen (value));
+}
+
+static bool
 validate_qualified_name (const char *value,
                          const char **eq_out,
                          const char **slash_out)
 {
   const char *eq;
   const char *slash;
-  size_t vendor_len;
-  size_t class_len;
+  size_t kind_len;
   size_t name_len;
 
   if (value == NULL || value[0] == '\0' || value[0] == '/')
@@ -84,12 +123,10 @@ validate_qualified_name (const char *value,
   if (slash == NULL || slash == value || slash > eq || strchr (slash + 1, '/') != NULL)
     return false;
 
-  vendor_len = (size_t) (slash - value);
-  class_len = (size_t) (eq - slash - 1);
+  kind_len = (size_t) (eq - value);
   name_len = strlen (eq + 1);
 
-  if (!valid_kind_part (value, vendor_len) ||
-      !valid_kind_part (slash + 1, class_len) ||
+  if (!valid_kind (value, kind_len) ||
       !valid_device_name (eq + 1, name_len))
     return false;
 

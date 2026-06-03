@@ -97,7 +97,7 @@ main (int argc,
   size_t mount_count = 123;
   CdiUnsupportedMask mask;
 
-  printf ("1..44\n");
+  printf ("1..46\n");
 
   if (argc != 2)
     {
@@ -415,20 +415,34 @@ main (int argc,
                       "non-empty",
                       42,
                       "malformed netDevices is rejected");
+  ok_rejects_fixture (argv[1],
+                      "invalid-kind.json",
+                      good_fqdns,
+                      1,
+                      "invalid CDI kind",
+                      43,
+                      "invalid spec kind is rejected");
+  ok_rejects_fixture (argv[1],
+                      "invalid-device-name.json",
+                      good_fqdns,
+                      1,
+                      "invalid CDI device name",
+                      44,
+                      "invalid spec device name is rejected");
 
   ok (cdi_resolve_devices_from_file_for_tests (unsupported_fields_path,
                                                good_fqdns,
                                                1,
                                                &edits,
                                                &error),
-      43,
+      45,
       "unsupported fields resolve successfully");
   mask = cdi_resolved_edits_get_unsupported (edits);
   ok ((mask & CDI_UNSUPPORTED_HOOKS) != 0 &&
       (mask & CDI_UNSUPPORTED_NET_DEVICES) != 0 &&
       (mask & CDI_UNSUPPORTED_ADDITIONAL_GIDS) != 0 &&
       (mask & CDI_UNSUPPORTED_INTEL_RDT) != 0,
-      44,
+      46,
       "unsupported mask records all unsupported CDI classes");
   cdi_resolved_edits_free (edits);
   edits = NULL;

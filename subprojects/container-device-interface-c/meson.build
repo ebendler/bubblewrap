@@ -21,19 +21,30 @@ cdi_sources = [
 ]
 cdi_config_h = configuration_data()
 cdi_config_h.set_quoted('CDI_VERSION_STRING', meson.project_version())
+pkgconfig = import('pkgconfig')
 
 configure_file(
   output: 'cdi-config.h',
   configuration: cdi_config_h,
 )
 
-libcdi = library(
-  'container-device-interface-c',
-  cdi_sources,
-  include_directories: [cdi_includes, cdi_private_includes],
-  dependencies: cdi_deps,
-  install: not meson.is_subproject(),
-)
+if meson.is_subproject()
+  libcdi = static_library(
+    'container-device-interface-c',
+    cdi_sources,
+    include_directories: [cdi_includes, cdi_private_includes],
+    dependencies: cdi_deps,
+    install: false,
+  )
+else
+  libcdi = library(
+    'container-device-interface-c',
+    cdi_sources,
+    include_directories: [cdi_includes, cdi_private_includes],
+    dependencies: cdi_deps,
+    install: true,
+  )
+endif
 
 cdi_dep = declare_dependency(
   include_directories: cdi_includes,
@@ -43,6 +54,14 @@ cdi_dep = declare_dependency(
 
 if not meson.is_subproject()
   install_headers('include/cdi/cdi.h', subdir: 'cdi')
+  pkgconfig.generate(
+    libcdi,
+    description: 'C library for Container Device Interface specs',
+    filebase: 'container-device-interface-c',
+    name: 'container-device-interface-c',
+    requires_private: ['jansson', 'yaml-0.1'],
+    version: meson.project_version(),
+  )
 endif
 
 if not meson.is_subproject() and get_option('tests')
